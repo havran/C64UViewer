@@ -72,6 +72,21 @@ sudo ufw allow 11000/udp
 sudo ufw allow 11001/udp
 ```
 
+### Color palette
+
+When you select **Start**, or when a stream that is already running appears, the viewer looks for the C64U's own colors. This needs the C64U address, and the password if one is set. It uses the first way that works, and the status bar shows which one it was:
+
+1. **Video stream (firmware 3.16 and later).** The C64U sends its active palette with the video. Palette changes show up in the viewer automatically.
+2. **Command Interface (firmware 3.15).** The viewer reads the active palette once, before the stream starts. **Command Interface** must be enabled on the C64U. The C64 pauses for about a second, and the picture of a running program can flicker meanwhile. Avoid it while the C64 is loading from disk. This step is skipped while a program is using the interface.
+3. **FTP.** The viewer downloads the configured palette file from the C64U. **FTP File Service** must be enabled. If no palette is configured, the viewer uses the firmware's default colors.
+4. **Your own file.** If nothing else works, load a palette file as described below.
+
+Streams started in the C64U menu do not include the palette, so step 1 does not apply to them.
+
+To choose a palette yourself, open **CRT**, select **Load .vpl...** and then **Apply**. The file overrides the C64U's palette until you select **Automatic** and **Apply**.
+
+A program on the C64 can change the colors while it runs, and **Apply Palette** in the C64U menu changes them without saving. Firmware before 3.16 does not report such changes. To pick them up with firmware 3.15, select **Start** again, or open **CRT**, select **Read active palette from C64U** and then **Apply**. The C64 pauses for about a second each time.
+
 ### CRT effects
 
 Open **CRT** while video is running. **Scanlines** add dark horizontal lines. **Screen glow** softens bright edges. Set the strength for each effect and select **Apply** to save your choices for the next launch.

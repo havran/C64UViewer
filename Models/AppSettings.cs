@@ -13,6 +13,8 @@ public class AppSettings
     public int ScanlineStrength { get; set; } = 30;
     public bool GlowEnabled { get; set; }
     public int GlowStrength { get; set; } = 25;
+    // Palette file (.vpl) to use; empty = automatic (palette reported by the C64U).
+    public string PaletteFile { get; set; } = "";
     // Address of the C64U for REST control (e.g. 192.168.1.64); empty = not used.
     public string C64uHost { get; set; } = "";
     // Ultimate "Network Password" (firmware 3.12+). Stored in plain text in settings.json.

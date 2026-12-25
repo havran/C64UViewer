@@ -1,5 +1,10 @@
+using System;
+using System.IO;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Media;
+using Avalonia.Platform.Storage;
+using C64UViewer.Services;
 using C64UViewer.ViewModels;
 
 namespace C64UViewer.Views;
@@ -42,19 +47,105 @@ public sealed class CrtSettingsWindow : Window
         glow.ValueChanged += (_, _) => UpdateLabel();
         UpdateLabel();
 
+        string palettePath = viewModel.PaletteFile;
+        uint[]? palette = null;
+        bool paletteChanged = false;
+        var paletteLabel = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        var loadPalette = new Button { Content = "Load .vpl..." };
+        var autoPalette = new Button { Content = "Automatic" };
+        var readPalette = new Button
+        {
+            Content = "Read active palette from C64U",
+            IsEnabled = UltimateRestClient.BuildBaseUri(viewModel.C64uHost) != null
+        };
+        uint[]? activePalette = null;
+        ToolTip.SetTip(autoPalette, "Use the palette of the C64U; it is read when you select Start");
+        ToolTip.SetTip(readPalette, "Reads the current colors through the Command Interface (firmware 3.15 and later, " +
+            "must be enabled on the C64U). The C64 pauses for about a second.");
+        void UpdatePaletteLabel()
+        {
+            paletteLabel.Text = "Palette: " + (activePalette != null ? "read from C64U, select Apply"
+                : palettePath == "" ? "automatic (from C64U)" : Path.GetFileName(palettePath));
+            autoPalette.IsEnabled = palettePath != "";
+        }
+        loadPalette.Click += async (_, _) =>
+        {
+            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "Load palette",
+                FileTypeFilter =
+                [
+                    new FilePickerFileType("VICE palette") { Patterns = ["*.vpl", "*.VPL"] },
+                    FilePickerFileTypes.All
+                ]
+            });
+            if (files.Count == 0 || files[0].TryGetLocalPath() is not { } path)
+                return;
+
+            try
+            {
+                palette = VicPalette.LoadVpl(path);
+                palettePath = path;
+                activePalette = null;
+                paletteChanged = true;
+                UpdatePaletteLabel();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                paletteLabel.Text = ex.Message;
+            }
+        };
+        autoPalette.Click += (_, _) =>
+        {
+            palette = null;
+            palettePath = "";
+            paletteChanged = true;
+            UpdatePaletteLabel();
+        };
+        readPalette.Click += async (_, _) =>
+        {
+            readPalette.IsEnabled = false;
+            paletteLabel.Text = "Reading palette from C64U...";
+            try
+            {
+                activePalette = await viewModel.ReadActivePaletteAsync();
+                palette = null;
+                palettePath = "";
+                paletteChanged = true;
+                UpdatePaletteLabel();
+            }
+            catch (Exception ex) when (ex is UltimateRestException or OperationCanceledException)
+            {
+                paletteLabel.Text = ex.Message;
+            }
+            finally
+            {
+                readPalette.IsEnabled = true;
+            }
+        };
+        UpdatePaletteLabel();
+
         var apply = new Button { Content = "Apply", IsDefault = true };
         var cancel = new Button { Content = "Cancel", IsCancel = true };
         apply.Click += (_, _) =>
         {
             viewModel.SetCrtSettings(enabled.IsChecked == true, (int)strength.Value,
                 glowEnabled.IsChecked == true, (int)glow.Value);
+            if (paletteChanged)
+                viewModel.SetPaletteFile(palettePath, palette);
+            if (activePalette != null)
+                viewModel.SetDevicePalette(activePalette);
             Close();
         };
         cancel.Click += (_, _) => Close();
         Content = new StackPanel
         {
             Margin = new Thickness(24), Spacing = 12,
-            Children = { enabled, label, strength, new Separator(), glowEnabled, glowLabel, glow, new StackPanel
+            Children = { enabled, label, strength, new Separator(), glowEnabled, glowLabel, glow, new Separator(), paletteLabel, new StackPanel
+            {
+                Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 8,
+                Children = { loadPalette, autoPalette }
+            }, readPalette, new Separator(), new StackPanel
             {
                 Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 8,
                 Children = { apply, cancel }

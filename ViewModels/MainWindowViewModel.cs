@@ -43,6 +43,12 @@ public partial class MainWindowViewModel : ViewModelBase
     private readonly DispatcherTimer _statusTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly Version _version;
     private readonly CancellationTokenSource _lifetime = new();
+    // Guarded by _frameLock. A loaded file wins over the palette reported by the C64U.
+    private uint[] _palette = C64Colors.Palette;
+    private uint[]? _devicePalette;
+    private uint[]? _filePalette;
+    private TaskCompletionSource? _palettePacketReceived;
+    private bool _paletteSearched; // only once per C64U, because reading it briefly stops the machine
     private bool _isDirty;
     private bool _started;
     private bool _closed;
@@ -105,10 +111,11 @@ public partial class MainWindowViewModel : ViewModelBase
         _udpVideoPort = IsValidPort(settings.UdpPort) ? settings.UdpPort : 11000;
         _udpAudioPort = IsValidPort(settings.UdpAudioPort) ? settings.UdpAudioPort : 11001;
         _isAudioEnabled = settings.IsAudioEnabled;
+        LoadSavedPalette(settings.PaletteFile);
         _c64uHost = settings.C64uHost ?? "";
         _networkPassword = settings.NetworkPassword ?? "";
 
-        Array.Fill(_pixels, C64Colors.Palette[0]);
+        Array.Fill(_pixels, _palette[0]);
         _isDirty = true;
         PresentFrame();
         _streamVideoService.OnRawFrameReceived += ProcessUdpPacket;
@@ -137,6 +144,13 @@ public partial class MainWindowViewModel : ViewModelBase
         if (data.Length <= HeaderLength)
             return;
 
+        if (VicPalette.TryParsePacket(data, out var palette))
+        {
+            SetDevicePalette(palette);
+            _palettePacketReceived?.TrySetResult();
+            return;
+        }
+
         int lineField = data[4] | data[5] << 8;
         int line = lineField & 0x7FFF;
         if (line >= Height)
@@ -155,8 +169,8 @@ public partial class MainWindowViewModel : ViewModelBase
             for (int i = 0; i < length; i++)
             {
                 byte colors = data[HeaderLength + i];
-                _pixels[pixel++] = C64Colors.Palette[colors & 0x0F];
-                _pixels[pixel++] = C64Colors.Palette[colors >> 4];
+                _pixels[pixel++] = _palette[colors & 0x0F];
+                _pixels[pixel++] = _palette[colors >> 4];
             }
 
             _isDirty = true;
@@ -164,6 +178,55 @@ public partial class MainWindowViewModel : ViewModelBase
 
         Interlocked.Exchange(ref _lastVideoReceived, Environment.TickCount64);
     }
+
+    /// <summary>Path of the loaded .vpl file; empty when the palette is automatic.</summary>
+    public string PaletteFile { get; private set; } = "";
+
+    /// <summary>Uses the given colors from a .vpl file, or the C64U's palette if they are null.</summary>
+    public void SetPaletteFile(string path, uint[]? palette)
+    {
+        PaletteFile = palette == null ? "" : path;
+        lock (_frameLock)
+        {
+            _filePalette = palette;
+            UpdatePalette();
+        }
+
+        SaveSettings();
+    }
+
+    private void LoadSavedPalette(string? path)
+    {
+        if (string.IsNullOrEmpty(path))
+            return;
+
+        // Keep the path even if the file is unavailable now, e.g. on a drive that is not connected.
+        PaletteFile = path;
+        try
+        {
+            _filePalette = VicPalette.LoadVpl(path);
+            UpdatePalette();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
+                                       or ArgumentException or NotSupportedException)
+        {
+            RemoteStatusIsError = true;
+            RemoteStatus = $"Cannot load palette {Path.GetFileName(path)}.";
+            Trace.WriteLine(ex);
+        }
+    }
+
+    public void SetDevicePalette(uint[]? palette)
+    {
+        lock (_frameLock)
+        {
+            _devicePalette = palette;
+            UpdatePalette();
+        }
+    }
+
+    // The running stream redraws the picture, so new colors show up with the next frame.
+    private void UpdatePalette() => _palette = _filePalette ?? _devicePalette ?? C64Colors.Palette;
 
     public unsafe bool PresentFrame()
     {
@@ -196,6 +259,7 @@ public partial class MainWindowViewModel : ViewModelBase
 
     private void SaveRemoteSettings()
     {
+        _paletteSearched = false;
         if (_started && !_closed)
             SaveSettings();
     }
@@ -208,14 +272,103 @@ public partial class MainWindowViewModel : ViewModelBase
         if (!IsValidPort(UdpVideoPort) || (IsAudioEnabled && !IsValidPort(UdpAudioPort)))
             throw new UltimateRestException("Fix the port numbers first.");
 
-        await UltimateRestClient.StartStreamAsync(C64uHost, NetworkPassword, "video",
-            $"{LocalIpAddress}:{UdpVideoPort}", token);
+        string paletteSource = await StartVideoWithPaletteAsync($"{LocalIpAddress}:{UdpVideoPort}", token);
         if (IsAudioEnabled)
             await UltimateRestClient.StartStreamAsync(C64uHost, NetworkPassword, "audio",
                 $"{LocalIpAddress}:{UdpAudioPort}", token);
 
-        return IsAudioEnabled ? "C64U: video + audio stream started." : "C64U: video stream started.";
+        return (IsAudioEnabled ? "C64U: video + audio started. " : "C64U: video started. ") + paletteSource;
     });
+
+    /// <summary>Reads the palette in use right now, e.g. after a program on the C64 changed it.</summary>
+    public Task<uint[]> ReadActivePaletteAsync() =>
+        UltimatePaletteReader.ReadActivePaletteAsync(C64uHost, NetworkPassword, _lifetime.Token);
+
+    /// <summary>
+    /// Starts the video and finds the C64U's colors. In this order: palette packets in the stream (firmware
+    /// 3.16+), Command Interface (3.15+), configured palette file over FTP. If all fail, the user can load a file.
+    /// </summary>
+    /// <returns>Where the palette came from, for the status bar.</returns>
+    private async Task<string> StartVideoWithPaletteAsync(string destination, CancellationToken token)
+    {
+        var packet = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _palettePacketReceived = packet;
+        bool started = await UltimateRestClient.TryStartVideoWithPaletteAsync(C64uHost, NetworkPassword,
+            destination, token);
+
+        string source;
+        if (PaletteFile != "")
+            source = $"Palette: {Path.GetFileName(PaletteFile)}.";
+        else if (started && await PacketArrivesAsync(packet.Task, token))
+            source = "Palette: from stream.";
+        else
+            source = await FindPaletteAsync(token);
+
+        // Older firmware: nothing runs yet, so the first picture already has the right colors.
+        if (!started)
+            await UltimateRestClient.StartStreamAsync(C64uHost, NetworkPassword, "video", destination, token);
+        return source;
+    }
+
+    // The C64U sends the palette at the start and then every second.
+    private static async Task<bool> PacketArrivesAsync(Task packet, CancellationToken token)
+    {
+        try
+        {
+            await packet.WaitAsync(TimeSpan.FromSeconds(2.5), token);
+            return true;
+        }
+        catch (TimeoutException)
+        {
+            return false;
+        }
+    }
+
+    private async Task<string> FindPaletteAsync(CancellationToken token)
+    {
+        _paletteSearched = true;
+        RemoteStatus = "Reading palette from C64U...";
+        using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(token))
+        {
+            timeout.CancelAfter(TimeSpan.FromSeconds(8));
+            try
+            {
+                SetDevicePalette(await UltimatePaletteReader.ReadActivePaletteAsync(C64uHost, NetworkPassword,
+                    timeout.Token));
+                return "Palette: Command Interface.";
+            }
+            catch (Exception ex) when (ex is UltimateRestException ||
+                                       ex is OperationCanceledException && !token.IsCancellationRequested)
+            {
+                Trace.WriteLine(ex);
+            }
+        }
+
+        try
+        {
+            // The REST API reports only the name of the configured palette; it is empty for the default colors.
+            string? name = await UltimateRestClient.GetPaletteNameAsync(C64uHost, NetworkPassword, token);
+            if (name == "")
+            {
+                SetDevicePalette(VicPalette.UltimateDefault);
+                return "Palette: C64U default.";
+            }
+
+            if (name != null)
+            {
+                SetDevicePalette(await UltimatePaletteReader.DownloadPaletteAsync(C64uHost, NetworkPassword,
+                    name, token));
+                return $"Palette: {name} (FTP).";
+            }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UltimateRestException)
+        {
+            Trace.WriteLine(ex);
+        }
+
+        SetDevicePalette(null);
+        return "Palette unknown, load a .vpl in CRT.";
+    }
 
     [RelayCommand(CanExecute = nameof(CanControlStreams))]
     private Task StopStreamsAsync() => RunRemoteAsync(async token =>
@@ -286,6 +439,7 @@ public partial class MainWindowViewModel : ViewModelBase
                 ScanlineStrength = ScanlineStrength,
                 GlowEnabled = GlowEnabled,
                 GlowStrength = GlowStrength,
+                PaletteFile = PaletteFile,
                 C64uHost = C64uHost.Trim(),
                 NetworkPassword = NetworkPassword
             }.Save();
@@ -371,6 +525,10 @@ public partial class MainWindowViewModel : ViewModelBase
         });
 
         OnPropertyChanged(nameof(StatusColor));
+
+        // The stream was already running or was started in the C64U menu, so Start did not get the colors.
+        if (IsVideoStreaming && !_paletteSearched && _devicePalette == null && PaletteFile == "" && CanControlStreams())
+            _ = RunRemoteAsync(FindPaletteAsync);
     }
 
     private async Task CheckForUpdatesAsync()

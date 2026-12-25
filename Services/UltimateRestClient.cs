@@ -1,6 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Net;
 using System.Net.Http;
+using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -21,6 +24,60 @@ public static class UltimateRestClient
         SendAsync(host, password,
             $"/v1/streams/{stream}:start?ip={Uri.EscapeDataString(destination).Replace("%3A", ":")}", token);
 
+    /// <summary>
+    /// Starts the video stream and asks for palette packets (firmware 3.16+). Older firmware rejects the
+    /// unknown parameter with 400 and starts nothing.
+    /// </summary>
+    /// <returns>False if the firmware does not support this; the stream is not started then.</returns>
+    public static async Task<bool> TryStartVideoWithPaletteAsync(string host, string? password, string destination,
+        CancellationToken token)
+    {
+        try
+        {
+            await SendAsync(host, password,
+                $"/v1/streams/video:start?ip={Uri.EscapeDataString(destination).Replace("%3A", ":")}&palette=1", token);
+            return true;
+        }
+        catch (UltimateRestException ex) when (ex.StatusCode == HttpStatusCode.BadRequest)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Name of the configured palette file; empty for the firmware's default colors, null if unknown.</summary>
+    public static async Task<string?> GetPaletteNameAsync(string host, string? password, CancellationToken token)
+    {
+        const string category = "U64 Specific Settings";
+        const string item = "Palette Definition";
+        byte[] json = await SendAsync(host, password,
+            $"/v1/configs/{Uri.EscapeDataString(category)}/{Uri.EscapeDataString(item)}", token, HttpMethod.Get);
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            return document.RootElement.GetProperty(category).GetProperty(item).GetProperty("current").GetString();
+        }
+        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Reads C64 memory as seen on the bus, including I/O registers.</summary>
+    public static Task<byte[]> ReadMemoryAsync(string host, string? password, int address, int length,
+        CancellationToken token) =>
+        SendAsync(host, password, $"/v1/machine:readmem?address={address:X4}&length={length}", token, HttpMethod.Get);
+
+    public static Task WriteMemoryAsync(string host, string? password, int address, byte value,
+        CancellationToken token) =>
+        SendAsync(host, password, $"/v1/machine:writemem?address={address:X4}&data={value:X2}", token);
+
+    /// <summary>Stops the C64's CPU until <see cref="ResumeAsync"/>; the Ultimate itself keeps running.</summary>
+    public static Task PauseAsync(string host, string? password, CancellationToken token) =>
+        SendAsync(host, password, "/v1/machine:pause", token);
+
+    public static Task ResumeAsync(string host, string? password, CancellationToken token) =>
+        SendAsync(host, password, "/v1/machine:resume", token);
+
     public static Task StopStreamAsync(string host, string? password, string stream, CancellationToken token) =>
         SendAsync(host, password, $"/v1/streams/{stream}:stop", token);
 
@@ -40,10 +97,11 @@ public static class UltimateRestClient
             : null;
     }
 
-    private static async Task SendAsync(string host, string? password, string pathAndQuery, CancellationToken token)
+    private static async Task<byte[]> SendAsync(string host, string? password, string pathAndQuery,
+        CancellationToken token, HttpMethod? method = null)
     {
         var baseUri = BuildBaseUri(host) ?? throw new UltimateRestException("Invalid C64U address.");
-        using var request = new HttpRequestMessage(HttpMethod.Put, new Uri(baseUri, pathAndQuery));
+        using var request = new HttpRequestMessage(method ?? HttpMethod.Put, new Uri(baseUri, pathAndQuery));
         if (!string.IsNullOrEmpty(password))
             request.Headers.TryAddWithoutValidation("X-Password", password);
 
@@ -68,9 +126,10 @@ public static class UltimateRestClient
                     ? "C64U requires a network password."
                     : "C64U rejected the network password.");
 
+            byte[] content = await response.Content.ReadAsByteArrayAsync(token);
             if (!response.IsSuccessStatusCode)
             {
-                string body = await response.Content.ReadAsStringAsync(token);
+                string body = Encoding.UTF8.GetString(content);
                 // The firmware answers 404 when it cannot find the destination's MAC address,
                 // typically when Wi-Fi and wired Ethernet are both enabled on the C64U.
                 if (response.StatusCode == HttpStatusCode.NotFound &&
@@ -79,8 +138,13 @@ public static class UltimateRestClient
                         "C64U cannot reach this PC via its Ethernet port. Disable Wi-Fi on the C64U and try again.");
 
                 throw new UltimateRestException(
-                    $"C64U error {(int)response.StatusCode}: {Shorten(body)}".TrimEnd(' ', ':'));
+                    $"C64U error {(int)response.StatusCode}: {Shorten(body)}".TrimEnd(' ', ':'))
+                {
+                    StatusCode = response.StatusCode
+                };
             }
+
+            return content;
         }
     }
 
@@ -91,4 +155,7 @@ public static class UltimateRestClient
     }
 }
 
-public sealed class UltimateRestException(string message, Exception? inner = null) : Exception(message, inner);
+public sealed class UltimateRestException(string message, Exception? inner = null) : Exception(message, inner)
+{
+    public HttpStatusCode? StatusCode { get; init; }
+}
