@@ -85,7 +85,7 @@ Streams started in the C64U menu do not include the palette, so step 1 does not 
 
 To choose a palette yourself, open **CRT**, select **Load .vpl...** and then **Apply**. The file overrides the C64U's palette until you select **Automatic** and **Apply**.
 
-A program on the C64 can change the colors while it runs, and **Apply Palette** in the C64U menu changes them without saving. Firmware before 3.16 does not report such changes. To pick them up with firmware 3.15, select **Start** again, or open **CRT**, select **Read active palette from C64U** and then **Apply**. The C64 pauses for about a second each time.
+A program on the C64 can change the colors while it runs, and **Apply Palette** in the C64U menu changes them without saving. Firmware before 3.16 does not report such changes. To pick them up with firmware 3.15, select **Start** again, or open **CRT** and select **Read active palette from C64U**; the new colors are used right away. The C64 pauses for about a second each time.
 
 ### CRT effects
 

@@ -58,13 +58,13 @@ public sealed class CrtSettingsWindow : Window
             Content = "Read active palette from C64U",
             IsEnabled = UltimateRestClient.BuildBaseUri(viewModel.C64uHost) != null
         };
-        uint[]? activePalette = null;
+        bool readFromDevice = false;
         ToolTip.SetTip(autoPalette, "Use the palette of the C64U; it is read when you select Start");
         ToolTip.SetTip(readPalette, "Reads the current colors through the Command Interface (firmware 3.15 and later, " +
-            "must be enabled on the C64U). The C64 pauses for about a second.");
+            "must be enabled on the C64U) and uses them right away. The C64 pauses for about a second.");
         void UpdatePaletteLabel()
         {
-            paletteLabel.Text = "Palette: " + (activePalette != null ? "read from C64U, select Apply"
+            paletteLabel.Text = "Palette: " + (readFromDevice ? "read from C64U"
                 : palettePath == "" ? "automatic (from C64U)" : Path.GetFileName(palettePath));
             autoPalette.IsEnabled = palettePath != "";
         }
@@ -86,7 +86,7 @@ public sealed class CrtSettingsWindow : Window
             {
                 palette = VicPalette.LoadVpl(path);
                 palettePath = path;
-                activePalette = null;
+                readFromDevice = false;
                 paletteChanged = true;
                 UpdatePaletteLabel();
             }
@@ -99,6 +99,7 @@ public sealed class CrtSettingsWindow : Window
         {
             palette = null;
             palettePath = "";
+            readFromDevice = false;
             paletteChanged = true;
             UpdatePaletteLabel();
         };
@@ -108,10 +109,13 @@ public sealed class CrtSettingsWindow : Window
             paletteLabel.Text = "Reading palette from C64U...";
             try
             {
-                activePalette = await viewModel.ReadActivePaletteAsync();
+                viewModel.SetDevicePalette(await viewModel.ReadActivePaletteAsync());
+                if (viewModel.PaletteFile != "")
+                    viewModel.SetPaletteFile("", null); // a loaded file would hide these colors
                 palette = null;
                 palettePath = "";
-                paletteChanged = true;
+                paletteChanged = false; // already in use, nothing left for Apply
+                readFromDevice = true;
                 UpdatePaletteLabel();
             }
             catch (Exception ex) when (ex is UltimateRestException or OperationCanceledException)
@@ -133,8 +137,6 @@ public sealed class CrtSettingsWindow : Window
                 glowEnabled.IsChecked == true, (int)glow.Value);
             if (paletteChanged)
                 viewModel.SetPaletteFile(palettePath, palette);
-            if (activePalette != null)
-                viewModel.SetDevicePalette(activePalette);
             Close();
         };
         cancel.Click += (_, _) => Close();

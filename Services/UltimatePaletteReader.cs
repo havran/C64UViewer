@@ -29,6 +29,8 @@ public static partial class UltimatePaletteReader
     private const byte ControlTarget = 0x04;
     private const byte GetPaletteCommand = 0x51;
     private const int PaletteBytes = 48;
+    // One reading at a time: the first to finish would resume the C64 while the other still uses the interface.
+    private static readonly SemaphoreSlim UciLock = new(1, 1);
     private const int UciAttempts = 40; // to see the interface at all
     private const int UciAttemptsIfPresent = 250;
 
@@ -87,6 +89,19 @@ public static partial class UltimatePaletteReader
     /// neither hide the registers behind RAM (a write would change its memory) nor use the interface meanwhile.
     /// </summary>
     public static async Task<uint[]> ReadActivePaletteAsync(string host, string? password, CancellationToken token)
+    {
+        await UciLock.WaitAsync(token);
+        try
+        {
+            return await PauseAndReadPaletteAsync(host, password, token);
+        }
+        finally
+        {
+            UciLock.Release();
+        }
+    }
+
+    private static async Task<uint[]> PauseAndReadPaletteAsync(string host, string? password, CancellationToken token)
     {
         string problem = "";
         bool present = false;
