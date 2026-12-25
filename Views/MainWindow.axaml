@@ -123,11 +123,11 @@
         </Grid>
 
         <Border Grid.Row="4" Background="#2D2D2D" CornerRadius="5" Padding="8,0" Margin="0,6,0,0">
-            <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
+            <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="8">
                 <Ellipse Width="8" Height="8" Fill="{Binding StatusColor}" VerticalAlignment="Center"/>
-                <TextBlock Grid.Column="1" Text="{Binding StatusMessage}" FontSize="12"
+                <TextBlock Grid.Column="1" Text="{Binding StatusMessage}" FontSize="12" MaxWidth="330"
                            TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding StatusMessage}" VerticalAlignment="Center"/>
-                <TextBlock Grid.Column="2" Text="{Binding RemoteStatus}" FontSize="12" MaxWidth="320"
+                <TextBlock Grid.Column="2" Text="{Binding RemoteStatus}" FontSize="12" HorizontalAlignment="Right"
                            Foreground="{Binding RemoteStatusColor}"
                            TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding RemoteStatus}" VerticalAlignment="Center"/>
                 <TextBlock Grid.Column="3" Text="SDL2 unavailable" Foreground="Orange" FontSize="12"

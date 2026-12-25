@@ -335,7 +335,7 @@ public partial class MainWindowViewModel : ViewModelBase
             {
                 SetDevicePalette(await UltimatePaletteReader.ReadActivePaletteAsync(C64uHost, NetworkPassword,
                     timeout.Token));
-                return "Palette: Command Interface.";
+                return "Palette: UCI.";
             }
             catch (Exception ex) when (ex is UltimateRestException ||
                                        ex is OperationCanceledException && !token.IsCancellationRequested)

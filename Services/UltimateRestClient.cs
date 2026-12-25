@@ -135,7 +135,7 @@ public static class UltimateRestClient
                 if (response.StatusCode == HttpStatusCode.NotFound &&
                     body.Contains("Resolve", StringComparison.OrdinalIgnoreCase))
                     throw new UltimateRestException(
-                        "C64U cannot reach this PC via its Ethernet port. Disable Wi-Fi on the C64U and try again.");
+                        "C64U cannot reach this PC. Disable Wi-Fi on the C64U and try again.");
 
                 throw new UltimateRestException(
                     $"C64U error {(int)response.StatusCode}: {Shorten(body)}".TrimEnd(' ', ':'))

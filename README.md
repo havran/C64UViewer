@@ -77,7 +77,7 @@ sudo ufw allow 11001/udp
 When you select **Start**, or when a stream that is already running appears, the viewer looks for the C64U's own colors. This needs the C64U address, and the password if one is set. It uses the first way that works, and the status bar shows which one it was:
 
 1. **Video stream (firmware 3.16 and later).** The C64U sends its active palette with the video. Palette changes show up in the viewer automatically.
-2. **Command Interface (firmware 3.15).** The viewer reads the active palette once, before the stream starts. **Command Interface** must be enabled on the C64U. The C64 pauses for about a second, and the picture of a running program can flicker meanwhile. Avoid it while the C64 is loading from disk. This step is skipped while a program is using the interface.
+2. **Ultimate Command Interface, shown as "UCI" (firmware 3.15).** The viewer reads the active palette once, before the stream starts. **Command Interface** must be enabled on the C64U. The C64 pauses for about a second, and the picture of a running program can flicker meanwhile. Avoid it while the C64 is loading from disk. This step is skipped while a program is using the interface.
 3. **FTP.** The viewer downloads the configured palette file from the C64U. **FTP File Service** must be enabled. If no palette is configured, the viewer uses the firmware's default colors.
 4. **Your own file.** If nothing else works, load a palette file as described below.
 
