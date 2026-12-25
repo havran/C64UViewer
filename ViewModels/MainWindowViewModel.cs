@@ -328,9 +328,10 @@ public partial class MainWindowViewModel : ViewModelBase
     {
         _paletteSearched = true;
         RemoteStatus = "Reading palette from C64U...";
+        bool uciFailed = false;
         using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(token))
         {
-            timeout.CancelAfter(TimeSpan.FromSeconds(8));
+            timeout.CancelAfter(TimeSpan.FromSeconds(12));
             try
             {
                 SetDevicePalette(await UltimatePaletteReader.ReadActivePaletteAsync(C64uHost, NetworkPassword,
@@ -340,25 +341,30 @@ public partial class MainWindowViewModel : ViewModelBase
             catch (Exception ex) when (ex is UltimateRestException ||
                                        ex is OperationCanceledException && !token.IsCancellationRequested)
             {
+                uciFailed = true;
                 Trace.WriteLine(ex);
             }
         }
 
         try
         {
+            // Without the interface this is the best that can be known; with it, the colors may be wrong.
+            uciFailed = uciFailed &&
+                await UltimateRestClient.IsCommandInterfaceEnabledAsync(C64uHost, NetworkPassword, token) == true;
+
             // The REST API reports only the name of the configured palette; it is empty for the default colors.
             string? name = await UltimateRestClient.GetPaletteNameAsync(C64uHost, NetworkPassword, token);
             if (name == "")
             {
                 SetDevicePalette(VicPalette.UltimateDefault);
-                return "Palette: C64U default.";
+                return uciFailed ? "Palette: C64U default (UCI failed)." : "Palette: C64U default.";
             }
 
             if (name != null)
             {
                 SetDevicePalette(await UltimatePaletteReader.DownloadPaletteAsync(C64uHost, NetworkPassword,
                     name, token));
-                return $"Palette: {name} (FTP).";
+                return uciFailed ? $"Palette: {name} (FTP, UCI failed)." : $"Palette: {name} (FTP).";
             }
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UltimateRestException)

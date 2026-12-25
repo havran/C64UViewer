@@ -45,10 +45,27 @@ public static class UltimateRestClient
     }
 
     /// <summary>Name of the configured palette file; empty for the firmware's default colors, null if unknown.</summary>
-    public static async Task<string?> GetPaletteNameAsync(string host, string? password, CancellationToken token)
+    public static Task<string?> GetPaletteNameAsync(string host, string? password, CancellationToken token) =>
+        GetSettingAsync(host, password, "U64 Specific Settings", "Palette Definition", token);
+
+    /// <returns>Whether the Command Interface is switched on, or null if the firmware does not tell.</returns>
+    public static async Task<bool?> IsCommandInterfaceEnabledAsync(string host, string? password,
+        CancellationToken token)
     {
-        const string category = "U64 Specific Settings";
-        const string item = "Palette Definition";
+        try
+        {
+            return await GetSettingAsync(host, password, "C64 and Cartridge Settings", "Command Interface", token)
+                switch { "Enabled" => true, "Disabled" => false, _ => null };
+        }
+        catch (UltimateRestException ex) when (ex.StatusCode != null)
+        {
+            return null;
+        }
+    }
+
+    private static async Task<string?> GetSettingAsync(string host, string? password, string category, string item,
+        CancellationToken token)
+    {
         byte[] json = await SendAsync(host, password,
             $"/v1/configs/{Uri.EscapeDataString(category)}/{Uri.EscapeDataString(item)}", token, HttpMethod.Get);
         try

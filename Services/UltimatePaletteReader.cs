@@ -29,10 +29,11 @@ public static partial class UltimatePaletteReader
     private const byte ControlTarget = 0x04;
     private const byte GetPaletteCommand = 0x51;
     private const int PaletteBytes = 48;
+    private const string NotFound = "Command Interface not found. Enable it on the C64U.";
     // One reading at a time: the first to finish would resume the C64 while the other still uses the interface.
     private static readonly SemaphoreSlim UciLock = new(1, 1);
-    private const int UciAttempts = 40; // to see the interface at all
-    private const int UciAttemptsIfPresent = 250;
+    private const int UciAttempts = 40; // if it is not known whether the interface is switched on
+    private static readonly TimeSpan UciSearchTime = TimeSpan.FromSeconds(8);
 
     /// <summary>Downloads a configured palette file from the C64U's flash disk over FTP.</summary>
     /// <exception cref="IOException">The file could not be downloaded.</exception>
@@ -103,19 +104,29 @@ public static partial class UltimatePaletteReader
 
     private static async Task<uint[]> PauseAndReadPaletteAsync(string host, string? password, CancellationToken token)
     {
+        bool? enabled = await UltimateRestClient.IsCommandInterfaceEnabledAsync(host, password, token);
+        if (enabled == false)
+            throw new UltimateRestException(NotFound);
+
+        // The Ultimate stops the C64 preferably while it writes, and a program that draws under the I/O area
+        // hides the registers just then. So it can take many attempts to stop it at a suitable moment.
         string problem = "";
-        bool present = false;
-        for (int attempt = 0; attempt < (present ? UciAttemptsIfPresent : UciAttempts); attempt++)
+        bool present = enabled == true;
+        var clock = Stopwatch.StartNew();
+        for (int attempt = 0; clock.Elapsed < UciSearchTime && (present || attempt < UciAttempts); attempt++)
         {
             if (attempt > 0)
                 await Task.Delay(Random.Shared.Next(3, 25), token); // do not stay in step with the program
 
-            // Reading these two registers has no side effects.
-            problem = await FindUciProblemAsync(host, password, token);
-            if (problem != "")
-                continue;
+            if (!present)
+            {
+                // Reading these two registers has no side effects.
+                problem = await FindUciProblemAsync(host, password, token);
+                present = problem != NotFound;
+                if (!present)
+                    continue;
+            }
 
-            present = true; // keep trying: the program may hide it again before the pause
             try
             {
                 await UltimateRestClient.PauseAsync(host, password, token);
@@ -129,7 +140,9 @@ public static partial class UltimatePaletteReader
             }
         }
 
-        throw new UltimateRestException(problem);
+        throw new UltimateRestException(present && problem == NotFound
+            ? "The running program hides the Command Interface. Try again."
+            : problem);
     }
 
     /// <returns>Why the interface cannot be used now, or an empty string.</returns>
@@ -137,7 +150,7 @@ public static partial class UltimatePaletteReader
     {
         var registers = await UltimateRestClient.ReadMemoryAsync(host, password, UciControl, 2, token);
         if (registers.Length != 2 || registers[1] != UciIdentification)
-            return "Command Interface not found. Enable it on the C64U.";
+            return NotFound;
         return (registers[0] & InUseMask) != 0 ? "The Command Interface is in use. Try again later." : "";
     }
 
